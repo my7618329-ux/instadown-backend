@@ -1,0 +1,4 @@
+flask
+gunicorn
+instaloader
+flask-cors
