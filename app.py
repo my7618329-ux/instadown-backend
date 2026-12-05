@@ -47,7 +47,7 @@ def instagram_download():
                 download_comments=False,
                 save_metadata=False,
                 compress_json=False,
-                quiet=True
+                quiet=False
             )
 
             post = instaloader.Post.from_shortcode(
