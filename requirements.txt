@@ -1,4 +1,5 @@
 flask
-gunicorn
-instaloader
 flask-cors
+requests
+instaloader
+gunicorn
