@@ -1,9 +1,9 @@
+
 import os
 import re
+import io
 import tempfile
 import zipfile
-from io import BytesIO
-
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 import instaloader
@@ -22,17 +22,18 @@ def health():
 @app.route("/instagram/download", methods=["POST"])
 def instagram_download():
     data = request.get_json(silent=True) or {}
-    url = data.get("url", "")
+    url = data.get("url", "").strip()
 
     match = re.search(
-        r"instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)",
-        url
+        r"(?:www\.)?instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)",
+        url,
+        re.I
     )
 
     if not match:
         return jsonify({
             "success": False,
-            "message": "Please enter a valid public Instagram post or Reel URL"
+            "message": "Please enter a valid public Instagram URL"
         }), 400
 
     shortcode = match.group(1)
@@ -40,6 +41,7 @@ def instagram_download():
     try:
         with tempfile.TemporaryDirectory() as temp:
             loader = instaloader.Instaloader(
+                dirname_pattern=temp,
                 download_pictures=True,
                 download_videos=True,
                 download_video_thumbnails=False,
@@ -54,36 +56,40 @@ def instagram_download():
                 loader.context, shortcode
             )
 
-            folder = os.path.join(temp, "media")
-            os.makedirs(folder)
-
-            loader.download_post(post, target=folder)
+            loader.download_post(post, target=temp)
 
             files = []
-            for root, dirs, filenames in os.walk(folder):
+            for root, dirs, filenames in os.walk(temp):
                 for filename in filenames:
                     if filename.lower().endswith(
                         (".mp4", ".jpg", ".jpeg", ".png", ".webp")
                     ):
                         files.append(os.path.join(root, filename))
-                 if not files:
+
+            if not files:
                 return jsonify({
                     "success": False,
-                    "message": "No downloadable media found"
+                    "message": "No media found. Instagram may be blocking access."
                 }), 404
 
             if len(files) == 1:
                 path = files[0]
+                with open(path, "rb") as f:
+                    content = io.BytesIO(f.read())
+
+                content.seek(0)
                 return send_file(
-                    path,
+                    content,
                     as_attachment=True,
                     download_name=os.path.basename(path),
                     mimetype="application/octet-stream"
                 )
 
-            memory_file = BytesIO()
+            memory_file = io.BytesIO()
 
-            with zipfile.ZipFile(memory_file, "w") as archive:
+            with zipfile.ZipFile(
+                memory_file, "w", zipfile.ZIP_DEFLATED
+            ) as archive:
                 for path in files:
                     archive.write(path, os.path.basename(path))
 
@@ -97,12 +103,13 @@ def instagram_download():
             )
 
     except Exception as e:
+        print("DOWNLOAD ERROR:", repr(e))
         return jsonify({
             "success": False,
-            "message": "Download failed. Instagram may be blocking this request.",
+            "message": "Download failed. Instagram may be blocking access.",
             "error": str(e)[:300]
         }), 500
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
-                        
+    
