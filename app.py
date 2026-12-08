@@ -69,6 +69,7 @@ def instagram_download():
 
             print("MEDIA FOLDER:", folder)
 print("FOUND FILES:", files)
+           if not files:
                 return jsonify({
                     "success": False,
                     "message": "No downloadable media found"
