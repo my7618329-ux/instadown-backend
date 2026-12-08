@@ -66,8 +66,7 @@ def instagram_download():
                         (".mp4", ".jpg", ".jpeg", ".png", ".webp")
                     ):
                         files.append(os.path.join(root, filename))
-                        
-           if not files:
+                 if not files:
                 return jsonify({
                     "success": False,
                     "message": "No downloadable media found"
