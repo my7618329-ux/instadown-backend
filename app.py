@@ -1,4 +1,3 @@
-
 import os
 import re
 import io
@@ -24,19 +23,38 @@ def health():
     return jsonify({"status": "ok"})
 
 
+def create_loader():
+    loader = instaloader.Instaloader(
+        download_pictures=True,
+        download_videos=True,
+        download_video_thumbnails=False,
+        download_geotags=False,
+        download_comments=False,
+        save_metadata=False,
+        compress_json=False,
+        quiet=True
+    )
+
+    username = os.getenv("IG_USERNAME")
+    password = os.getenv("IG_PASSWORD")
+
+    if username and password:
+        loader.login(username, password)
+
+    return loader
+
+
 @app.route("/instagram/download", methods=["POST"])
 def instagram_download():
     data = request.get_json(silent=True) or {}
     url = data.get("url", "").strip()
 
-    # Instagram Reel, Video and Photo
     post_match = re.search(
         r"(?:www\.)?instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)",
         url,
         re.I
     )
 
-    # Instagram public profile
     profile_match = re.search(
         r"(?:www\.)?instagram\.com/([A-Za-z0-9._]+)/?$",
         url.split("?")[0],
@@ -44,18 +62,9 @@ def instagram_download():
     )
 
     try:
-        loader = instaloader.Instaloader(
-            download_pictures=True,
-            download_videos=True,
-            download_video_thumbnails=False,
-            download_geotags=False,
-            download_comments=False,
-            save_metadata=False,
-            compress_json=False,
-            quiet=False
-        )
+        loader = create_loader()
 
-        # DP DOWNLOAD
+        # PUBLIC PROFILE DP DOWNLOAD
         if profile_match and not post_match:
             username = profile_match.group(1)
 
@@ -72,10 +81,8 @@ def instagram_download():
                 loader.context, username
             )
 
-            image_url = profile.profile_pic_url
-
             req = urllib.request.Request(
-                str(image_url),
+                str(profile.profile_pic_url),
                 headers={"User-Agent": "Mozilla/5.0"}
             )
 
@@ -167,7 +174,7 @@ def instagram_download():
 
         return jsonify({
             "success": False,
-            "message": "Download failed. Instagram may be blocking access.",
+            "message": "Download failed. Instagram login or access may have failed.",
             "error": str(e)[:300]
         }), 500
 
