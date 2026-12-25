@@ -1,5 +1,4 @@
-
-flask
-flask-cors
-instaloader
-gunicorn
+Flask==3.1.0
+flask-cors==5.0.0
+instaloader==4.13.1
+gunicorn==23.0.0

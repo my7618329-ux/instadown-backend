@@ -1,16 +1,61 @@
 import os
 import re
 import io
+import time
+import logging
 import tempfile
+import threading
 import zipfile
 import urllib.request
+from collections import defaultdict, deque
 
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 import instaloader
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("instadown-backend")
+
 app = Flask(__name__)
-CORS(app)
+
+# Only the InstaDown website (and local development) may call this API
+# from a browser. CORS is not authentication, but it stops other sites
+# from using visitors' browsers against this backend.
+CORS(app, resources={r"/*": {"origins": [
+    "https://my7618329-ux.github.io",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]}})
+
+# Simple in-memory per-IP rate limit for the download endpoint.
+# The free Render instance runs a single process, so in-memory state is
+# enough; limits reset whenever the service restarts.
+RATE_LIMIT_REQUESTS = 20
+RATE_LIMIT_WINDOW_SECONDS = 600  # 10 minutes
+_request_log = defaultdict(deque)
+_request_log_lock = threading.Lock()
+
+
+def rate_limited(client_ip):
+    """Record a request and return True if the client is over the limit."""
+    now = time.monotonic()
+    with _request_log_lock:
+        log = _request_log[client_ip]
+        while log and now - log[0] > RATE_LIMIT_WINDOW_SECONDS:
+            log.popleft()
+        if len(log) >= RATE_LIMIT_REQUESTS:
+            return True
+        log.append(now)
+        return False
+
+
+def client_ip():
+    # Render sits behind a proxy; the first X-Forwarded-For entry is the
+    # original client. Fall back to the direct peer address locally.
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or "unknown"
 
 
 @app.route("/")
@@ -46,8 +91,17 @@ def create_loader():
 
 @app.route("/instagram/download", methods=["POST"])
 def instagram_download():
+    if rate_limited(client_ip()):
+        return jsonify({
+            "success": False,
+            "message": "Too many requests. Please wait a few minutes and try again."
+        }), 429
+
     data = request.get_json(silent=True) or {}
-    url = data.get("url", "").strip()
+    url = data.get("url", "")
+    if not isinstance(url, str):
+        url = ""
+    url = url.strip()
 
     post_match = re.search(
         r"(?:www\.)?instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)",
@@ -60,6 +114,13 @@ def instagram_download():
         url.split("?")[0],
         re.I
     )
+
+    # Reject obviously invalid input before doing any expensive work.
+    if not post_match and not profile_match:
+        return jsonify({
+            "success": False,
+            "message": "Please enter a valid public Instagram URL"
+        }), 400
 
     try:
         loader = create_loader()
@@ -99,12 +160,6 @@ def instagram_download():
             )
 
         # REEL, VIDEO AND PHOTO DOWNLOAD
-        if not post_match:
-            return jsonify({
-                "success": False,
-                "message": "Please enter a valid public Instagram URL"
-            }), 400
-
         shortcode = post_match.group(1)
 
         with tempfile.TemporaryDirectory() as temp:
@@ -128,7 +183,7 @@ def instagram_download():
             if not files:
                 return jsonify({
                     "success": False,
-                    "message": "No media found. Instagram may be blocking access."
+                    "message": "No media found. The post may be private, deleted or temporarily unavailable."
                 }), 404
 
             if len(files) == 1:
@@ -169,16 +224,16 @@ def instagram_download():
                 mimetype="application/zip"
             )
 
-    except Exception as e:
-        print("DOWNLOAD ERROR:", repr(e))
-
+    except Exception:
+        # Log the real error server-side only; never leak internals
+        # (exception text can contain paths, usernames or session data).
+        logger.exception("Download failed")
         return jsonify({
             "success": False,
-            "message": "Download failed. Instagram login or access may have failed.",
-            "error": str(e)[:300]
+            "message": "Download failed. The post may be private, deleted, restricted or temporarily unavailable. Please check the link and try again."
         }), 500
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)
-    
+    # Render provides the port through the PORT environment variable.
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")))

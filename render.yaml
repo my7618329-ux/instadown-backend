@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: instadown-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Optional: set these in the Render dashboard if Instagram
+      # requires a logged-in session for public media access.
+      - key: IG_USERNAME
+        sync: false
+      - key: IG_PASSWORD
+        sync: false
