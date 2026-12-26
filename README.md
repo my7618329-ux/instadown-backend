@@ -1,8 +1,8 @@
 # InstaDown Backend
 
 Small Flask API that powers the [InstaDown website](https://my7618329-ux.github.io/instadown/).
-It processes supported **public** Instagram links (video/Reels/photo posts,
-profile pictures) and returns the media file. Private content and access
+It processes supported **public** Instagram links (video/Reels/photo posts)
+and returns the media file. Private content and access
 restrictions are never bypassed.
 
 ## Endpoints
@@ -11,7 +11,7 @@ restrictions are never bypassed.
 | --- | --- | --- |
 | GET | `/` | Plain-text status message |
 | GET | `/health` | JSON health check: `{"status": "ok"}` |
-| POST | `/instagram/download` | Body `{"url": "<public Instagram URL>", "type": "video\|reels\|photo\|dp"}`. Returns the media file (MP4/JPG) or a ZIP for multi-item content. Story/highlight links and types are not supported and return 400. Private accounts are refused. |
+| POST | `/instagram/download` | Body `{"url": "<public Instagram URL>", "type": "video\|reels\|photo"}`. Returns the media file (MP4/JPG) or a ZIP for multi-item content. Story/highlight and profile-picture (DP) links and types are not supported and return 400. Private accounts are refused. |
 
 Error responses are JSON: `{"success": false, "message": "..."}` with a
 400 (invalid link), 403 (private account), 404 (no media), 429 (rate limit),

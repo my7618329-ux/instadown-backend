@@ -6,7 +6,6 @@ import logging
 import tempfile
 import threading
 import zipfile
-import urllib.request
 from collections import defaultdict, deque
 
 from flask import Flask, request, jsonify, send_file
@@ -152,12 +151,12 @@ def instagram_download():
     url = url.strip()
 
     tool = data.get("type", "")
-    if tool in ("story", "highlights"):
+    if tool in ("story", "highlights", "dp", "profile"):
         return jsonify({
             "success": False,
-            "message": "Stories and Highlights are not supported. Please use the Video, Reels, Photo or DP tools."
+            "message": "Stories, Highlights and profile pictures (DP) are not supported. Please use the Video, Reels or Photo tools."
         }), 400
-    if tool not in ("video", "reels", "photo", "dp"):
+    if tool not in ("video", "reels", "photo"):
         tool = ""
 
     post_match = re.search(
@@ -175,11 +174,18 @@ def instagram_download():
     if re.search(r"(?:www\.)?instagram\.com/stories/", url, re.I):
         return jsonify({
             "success": False,
-            "message": "Story and highlight links are not supported. Please use a public post, Reel or profile link."
+            "message": "Story and highlight links are not supported. Please use a public post or Reel link."
+        }), 400
+
+    # Profile links were only used by the removed DP tool.
+    if profile_match and not post_match:
+        return jsonify({
+            "success": False,
+            "message": "Profile pictures (DP) are not supported. Please paste a public post or Reel link."
         }), 400
 
     # Reject obviously invalid input before doing any expensive work.
-    if not post_match and not profile_match:
+    if not post_match:
         return jsonify({
             "success": False,
             "message": "Please enter a valid public Instagram URL"
@@ -187,37 +193,6 @@ def instagram_download():
 
     try:
         loader = create_loader()
-
-        # PUBLIC PROFILE DP DOWNLOAD
-        if profile_match and not post_match:
-            username = profile_match.group(1)
-
-            if username.lower() in RESERVED_USERNAMES:
-                return jsonify({
-                    "success": False,
-                    "message": "Please enter a valid public profile URL"
-                }), 400
-
-            profile = instaloader.Profile.from_username(
-                loader.context, username
-            )
-
-            req = urllib.request.Request(
-                str(profile.profile_pic_url),
-                headers={"User-Agent": "Mozilla/5.0"}
-            )
-
-            with urllib.request.urlopen(req, timeout=30) as response:
-                image_data = io.BytesIO(response.read())
-
-            image_data.seek(0)
-
-            return send_file(
-                image_data,
-                as_attachment=True,
-                download_name=username + "_DP.jpg",
-                mimetype="image/jpeg"
-            )
 
         # REEL, VIDEO AND PHOTO DOWNLOAD
         shortcode = post_match.group(1)
