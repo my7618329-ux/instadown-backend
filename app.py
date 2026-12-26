@@ -239,7 +239,7 @@ def instagram_download():
                 }), 404
             return result
 
-    except Exception:
+    except (Exception, SystemExit):
         # Log the real error server-side only; never leak internals
         # (exception text can contain paths, usernames or session data).
         logger.exception("Download failed")
