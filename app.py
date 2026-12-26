@@ -64,7 +64,7 @@ def home():
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "ok"})
+    return jsonify({"status": "ok", "version": "2026-12-26-fix1"})
 
 
 BROWSER_HEADERS = {
