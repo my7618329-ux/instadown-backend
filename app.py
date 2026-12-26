@@ -80,15 +80,9 @@ def create_loader():
         quiet=True
     )
 
-    username = os.getenv("IG_USERNAME")
-    password = os.getenv("IG_PASSWORD")
-
-    logged_in = False
-    if username and password:
-        loader.login(username, password)
-        logged_in = True
-
-    return loader, logged_in
+    # No Instagram login is used. Only public content that is
+    # available without an account session can be processed.
+    return loader
 
 
 RESERVED_USERNAMES = [
@@ -96,7 +90,6 @@ RESERVED_USERNAMES = [
     "explore", "accounts", "direct",
 ]
 
-MAX_STORY_ITEMS = 50
 
 
 def collect_and_send(temp, base_name):
@@ -142,20 +135,6 @@ def collect_and_send(temp, base_name):
     )
 
 
-def download_story_items(loader, items, temp, base_name, empty_message):
-    """Download StoryItems (stories/highlights) into temp and send them."""
-    count = 0
-    for item in items:
-        if count >= MAX_STORY_ITEMS:
-            break
-        loader.download_storyitem(item, target=temp)
-        count += 1
-    if count == 0:
-        return jsonify({"success": False, "message": empty_message}), 404
-    result = collect_and_send(temp, base_name)
-    if result is None:
-        return jsonify({"success": False, "message": empty_message}), 404
-    return result
 
 
 @app.route("/instagram/download", methods=["POST"])
@@ -173,7 +152,12 @@ def instagram_download():
     url = url.strip()
 
     tool = data.get("type", "")
-    if tool not in ("video", "reels", "photo", "dp", "story", "highlights"):
+    if tool in ("story", "highlights"):
+        return jsonify({
+            "success": False,
+            "message": "Stories and Highlights are not supported. Please use the Video, Reels, Photo or DP tools."
+        }), 400
+    if tool not in ("video", "reels", "photo", "dp"):
         tool = ""
 
     post_match = re.search(
@@ -188,95 +172,21 @@ def instagram_download():
         re.I
     )
 
-    story_match = re.search(
-        r"(?:www\.)?instagram\.com/stories/([A-Za-z0-9._]+)",
-        url,
-        re.I
-    )
-    if story_match and story_match.group(1).lower() == "highlights":
-        story_match = None
-
-    highlight_match = re.search(
-        r"(?:www\.)?instagram\.com/stories/highlights/([0-9]+)",
-        url,
-        re.I
-    )
+    if re.search(r"(?:www\.)?instagram\.com/stories/", url, re.I):
+        return jsonify({
+            "success": False,
+            "message": "Story and highlight links are not supported. Please use a public post, Reel or profile link."
+        }), 400
 
     # Reject obviously invalid input before doing any expensive work.
-    if not post_match and not profile_match and not story_match \
-            and not highlight_match:
+    if not post_match and not profile_match:
         return jsonify({
             "success": False,
             "message": "Please enter a valid public Instagram URL"
         }), 400
 
     try:
-        loader, logged_in = create_loader()
-
-        # STORIES AND HIGHLIGHTS (public accounts only)
-        if tool in ("story", "highlights") or story_match or highlight_match:
-            # Instagram requires a logged-in session for story/highlight
-            # access. We only use the server's own configured session;
-            # private and Close Friends content is never fetched.
-            if not logged_in:
-                return jsonify({
-                    "success": False,
-                    "message": "Stories and Highlights need a logged-in Instagram session on the server, which is not available right now. Please try the Video, Reels, Photo or DP tools instead."
-                }), 503
-
-            if highlight_match and not profile_match and not story_match:
-                highlight_id = highlight_match.group(1)
-                # A bare highlight link has no username; highlights are
-                # fetched per profile, so ask for the profile instead.
-                return jsonify({
-                    "success": False,
-                    "message": "Please enter the public username or profile link whose highlights you want, instead of a highlight link alone."
-                }), 400
-
-            username = None
-            if story_match:
-                username = story_match.group(1)
-            elif profile_match:
-                username = profile_match.group(1)
-            if not username or username.lower() in RESERVED_USERNAMES:
-                return jsonify({
-                    "success": False,
-                    "message": "Please enter a valid public username or profile URL"
-                }), 400
-
-            profile = instaloader.Profile.from_username(
-                loader.context, username
-            )
-            if profile.is_private:
-                return jsonify({
-                    "success": False,
-                    "message": "This account is private. Only public accounts are supported."
-                }), 403
-
-            with tempfile.TemporaryDirectory() as temp:
-                loader.dirname_pattern = temp
-                if tool == "highlights" or highlight_match:
-                    wanted_id = highlight_match.group(1) if highlight_match else None
-                    def highlight_items():
-                        for highlight in loader.get_highlights(profile):
-                            if wanted_id and str(highlight.unique_id) != wanted_id:
-                                continue
-                            yield from highlight.get_items()
-                    return download_story_items(
-                        loader, highlight_items(), temp,
-                        username + "_highlights",
-                        "No highlights found for this public account."
-                    )
-                def story_items():
-                    for story in loader.get_stories(
-                        userids=[profile.userid]
-                    ):
-                        yield from story.get_items()
-                return download_story_items(
-                    loader, story_items(), temp,
-                    username + "_stories",
-                    "No live story found. Stories expire after 24 hours, so this account may not have one right now."
-                )
+        loader = create_loader()
 
         # PUBLIC PROFILE DP DOWNLOAD
         if profile_match and not post_match:
