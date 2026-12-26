@@ -44,13 +44,40 @@ Downloads use instaloader (kept updated — old versions break when
 Instagram changes its API) with the public embed page as a fallback.
 No login is required for public posts, but Instagram sometimes blocks
 anonymous requests from datacenter IPs (such as Render's). If that
-happens, the site owner can optionally set an `IG_SESSIONID`
-environment variable in Render (service → Environment → Add
-Environment Variable → key `IG_SESSIONID`, value = the `sessionid`
-cookie of a **secondary** Instagram account, never the main personal
-account; Save Changes and wait for redeploy). The value must only be
-entered in Render — never in chat or code. Private content is refused
-with or without a session.
+happens, the site owner can optionally configure a login for a
+**secondary** Instagram account (never the main personal account —
+automated login can trigger a checkpoint or restriction) using
+environment variables in Render. Two options; `IG_SESSIONID` takes
+precedence if both are set:
+
+**Option A — username/password (easiest on a phone)**
+
+1. Open the Render Dashboard and select the **instadown-backend**
+   service.
+2. Go to **Environment** → **Add Environment Variable**.
+3. Add key `IG_USERNAME` with the secondary account's username
+   (without `@`).
+4. Add another variable: key `IG_PASSWORD` with that account's
+   password.
+5. Click **Save Changes** and wait for the service to redeploy.
+6. Open `/health`: it should show `"auth": "username"`. After the
+   first download attempt, `"login": "ok"` means the login worked;
+   `"login": "failed"` means wrong password, a checkpoint, or a
+   two-factor check on that account (open Instagram with that account
+   and clear any security prompt, then try again — failed logins are
+   not retried for 10 minutes to protect the account).
+
+**Option B — session cookie**
+
+Set key `IG_SESSIONID` to the `sessionid` cookie value of the
+secondary account (from a desktop browser's cookie storage while
+logged in as that account), then Save Changes and wait for redeploy.
+`/health` should show `"auth": "sessionid"`.
+
+Credential values must only be entered in Render — never in chat or
+code, and they are never logged. The login session is cached in
+memory, so the backend does not log in again for every request.
+Private content is refused with or without a login.
 
 Note: the free Render plan sleeps when idle, so the first request after a
 quiet period can take 30–60 seconds while the service wakes up. The website

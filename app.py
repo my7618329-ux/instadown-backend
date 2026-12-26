@@ -64,7 +64,14 @@ def home():
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "ok", "version": "2026-12-26-fix1"})
+    return jsonify({
+        "status": "ok",
+        "version": "2026-12-26-fix2",
+        # Which optional login method is configured (never the values),
+        # so the owner can confirm Render variables were picked up.
+        "auth": auth_mode(),
+        "login": _login_state,
+    })
 
 
 BROWSER_HEADERS = {
@@ -79,8 +86,83 @@ BROWSER_HEADERS = {
 MAX_MEDIA_BYTES = 100 * 1024 * 1024
 
 
+class InstagramLoginError(Exception):
+    """Configured Instagram login failed (checkpoint/2FA/bad password)."""
+
+
+# Optional login for a SECONDARY Instagram account, set by the site
+# owner in Render environment variables (never in code or chat):
+#   IG_SESSIONID                 - sessionid cookie value, or
+#   IG_USERNAME + IG_PASSWORD    - account login (easier on a phone)
+# IG_SESSIONID takes precedence when both are set. Without either,
+# only public content available anonymously is processed; private
+# content is refused either way. Credentials are never logged.
+_cached_loader = None
+_loader_lock = threading.Lock()
+_login_state = "not_configured"
+_login_failed_until = 0.0
+LOGIN_RETRY_COOLDOWN_SECONDS = 600  # don't hammer a failing login
+
+
+def auth_mode():
+    if os.getenv("IG_SESSIONID", "").strip():
+        return "sessionid"
+    if os.getenv("IG_USERNAME", "").strip() and os.getenv(
+        "IG_PASSWORD", ""
+    ):
+        return "username"
+    return "none"
+
+
 def create_loader():
-    loader = instaloader.Instaloader(
+    """Return a loader, logging in once and caching the session.
+
+    Raises InstagramLoginError when a configured login fails, so the
+    caller can return a clear, safe error instead of silently falling
+    back to anonymous requests Instagram will block anyway.
+    """
+    global _cached_loader, _login_state, _login_failed_until
+    mode = auth_mode()
+    if mode == "none":
+        _login_state = "not_configured"
+        return _new_loader()
+    with _loader_lock:
+        if _cached_loader is not None:
+            return _cached_loader
+        if time.monotonic() < _login_failed_until:
+            raise InstagramLoginError("login cooldown")
+        loader = _new_loader()
+        try:
+            if mode == "sessionid":
+                loader.context._session.cookies.set(
+                    "sessionid",
+                    os.getenv("IG_SESSIONID", "").strip(),
+                    domain=".instagram.com",
+                    path="/",
+                )
+            else:
+                username = os.getenv("IG_USERNAME", "").strip()
+                if username.startswith("@"):
+                    username = username[1:]
+                loader.login(username, os.getenv("IG_PASSWORD", ""))
+        except Exception as error:  # noqa: BLE001 - type logged only
+            # Bad password, checkpoint or 2FA: do not retry for a
+            # while, repeated attempts can restrict the account.
+            _login_state = "failed"
+            _login_failed_until = (
+                time.monotonic() + LOGIN_RETRY_COOLDOWN_SECONDS
+            )
+            logger.warning(
+                "Instagram login failed: %s", type(error).__name__
+            )
+            raise InstagramLoginError("login failed") from None
+        _login_state = "ok"
+        _cached_loader = loader
+        return loader
+
+
+def _new_loader():
+    return instaloader.Instaloader(
         download_pictures=True,
         download_videos=True,
         download_video_thumbnails=False,
@@ -92,16 +174,6 @@ def create_loader():
         max_connection_attempts=2,
         request_timeout=30,
     )
-    # Optional login session for a SECONDARY Instagram account, set by
-    # the site owner in Render environment variables (never in code or
-    # chat). Without it only public content available anonymously is
-    # processed; private content is never bypassed either way.
-    session_id = os.getenv("IG_SESSIONID", "").strip()
-    if session_id:
-        loader.context._session.cookies.set(
-            "sessionid", session_id, domain=".instagram.com", path="/"
-        )
-    return loader
 
 
 def fetch_media(url, filename):
@@ -153,7 +225,9 @@ def download_via_instaloader(shortcode):
     """Primary method: instaloader (public posts; optional session)."""
     loader = create_loader()
     post = instaloader.Post.from_shortcode(loader.context, shortcode)
-    if post.owner_profile.is_private and not os.getenv("IG_SESSIONID"):
+    # Public content only: private accounts are refused even when a
+    # login session is configured.
+    if post.owner_profile.is_private:
         raise PermissionError("private account")
     urls = []
     if post.typename == "GraphSidecar":
@@ -274,6 +348,7 @@ def instagram_download():
 
     shortcode = post_match.group(1)
     last_error = None
+    login_failed = False
     # Fallback chain: instaloader first (twice, Instagram rate-limits
     # in bursts), then the public embed page.
     for attempt, method in enumerate((
@@ -291,6 +366,11 @@ def instagram_download():
                 "success": False,
                 "message": "This account is private. Only public posts and Reels can be downloaded."
             }), 403
+        except InstagramLoginError:
+            # Still try the embed fallback; report the login problem
+            # clearly if nothing works.
+            login_failed = True
+            logger.warning("Configured Instagram login is failing")
         except Exception as error:  # noqa: BLE001 - logged, not leaked
             last_error = error
             logger.warning(
@@ -304,6 +384,11 @@ def instagram_download():
             "All download methods failed for %s: %s",
             shortcode, type(last_error).__name__,
         )
+    if login_failed:
+        return jsonify({
+            "success": False,
+            "message": "The server's Instagram login is not working (wrong password, checkpoint or two-factor check). Please check the secondary account and the Render environment variables."
+        }), 503
     return jsonify({
         "success": False,
         "message": "Download failed. The post may be private, deleted, restricted or temporarily unavailable. Please check the link and try again."

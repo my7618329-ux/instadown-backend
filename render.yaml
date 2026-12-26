@@ -11,3 +11,7 @@ services:
         value: "3.12.7"
       - key: IG_SESSIONID
         sync: false
+      - key: IG_USERNAME
+        sync: false
+      - key: IG_PASSWORD
+        sync: false
