@@ -40,7 +40,17 @@ repo in Render as a Blueprint, or create a Web Service manually with:
 - Start command: `gunicorn app:app --bind 0.0.0.0:$PORT --timeout 180`
 - Health check path: `/health`
 
-No Instagram login or credentials are used or required. Only public content available without an account session can be processed.
+Downloads use instaloader (kept updated — old versions break when
+Instagram changes its API) with the public embed page as a fallback.
+No login is required for public posts, but Instagram sometimes blocks
+anonymous requests from datacenter IPs (such as Render's). If that
+happens, the site owner can optionally set an `IG_SESSIONID`
+environment variable in Render (service → Environment → Add
+Environment Variable → key `IG_SESSIONID`, value = the `sessionid`
+cookie of a **secondary** Instagram account, never the main personal
+account; Save Changes and wait for redeploy). The value must only be
+entered in Render — never in chat or code. Private content is refused
+with or without a session.
 
 Note: the free Render plan sleeps when idle, so the first request after a
 quiet period can take 30–60 seconds while the service wakes up. The website
